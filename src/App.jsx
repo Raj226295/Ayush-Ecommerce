@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import './App.css'
 
 const assets = {
@@ -288,13 +288,18 @@ function App() {
   const [newsletterMessageTone, setNewsletterMessageTone] = useState('neutral')
   const [newsletterSubmitting, setNewsletterSubmitting] = useState(false)
   const [subscribedEmails, setSubscribedEmails] = useState([])
-  const [openFooterSection, setOpenFooterSection] = useState('quick-links')
+  const [openFooterSection, setOpenFooterSection] = useState('')
   const [pendingFooterAction, setPendingFooterAction] = useState('')
   const [activeMode, setActiveMode] = useState('retail')
   const [isLoggedIn, setIsLoggedIn] = useState(false)
   const [currentPath, setCurrentPath] = useState(() =>
     window.location.pathname === '/about' ? '/about' : '/',
   )
+  const showcaseCarouselRef = useRef(null)
+  const [showcaseCarouselState, setShowcaseCarouselState] = useState({
+    canScrollLeft: false,
+    canScrollRight: true,
+  })
   const cartItems = productCatalog
     .filter((product) => cart[product.id])
     .map((product) => ({ ...product, quantity: cart[product.id] }))
@@ -302,6 +307,24 @@ function App() {
   const cartCount = cartItems.reduce((total, item) => total + item.quantity, 0)
   const cartTotal = cartItems.reduce((total, item) => total + item.quantity * item.price, 0)
   const isAboutPage = currentPath === '/about'
+
+  const syncShowcaseCarouselState = () => {
+    const carousel = showcaseCarouselRef.current
+    if (!carousel) return
+
+    const maxScrollLeft = Math.max(0, carousel.scrollWidth - carousel.clientWidth)
+    const nextState = {
+      canScrollLeft: carousel.scrollLeft > 8,
+      canScrollRight: carousel.scrollLeft < maxScrollLeft - 8,
+    }
+
+    setShowcaseCarouselState((current) =>
+      current.canScrollLeft === nextState.canScrollLeft &&
+      current.canScrollRight === nextState.canScrollRight
+        ? current
+        : nextState,
+    )
+  }
 
   useEffect(() => {
     const handlePopState = () => {
@@ -312,6 +335,24 @@ function App() {
     window.addEventListener('popstate', handlePopState)
     return () => window.removeEventListener('popstate', handlePopState)
   }, [])
+
+  useEffect(() => {
+    const carousel = showcaseCarouselRef.current
+    if (isAboutPage || !carousel) return undefined
+
+    const sync = () => syncShowcaseCarouselState()
+    const timerId = window.setTimeout(sync, 220)
+
+    sync()
+    carousel.addEventListener('scroll', sync, { passive: true })
+    window.addEventListener('resize', sync)
+
+    return () => {
+      window.clearTimeout(timerId)
+      carousel.removeEventListener('scroll', sync)
+      window.removeEventListener('resize', sync)
+    }
+  }, [isAboutPage])
 
   useEffect(() => {
     try {
@@ -428,6 +469,8 @@ function App() {
 
   const handleNewsletterSubmit = (event) => {
     event.preventDefault()
+    if (newsletterSubmitting) return
+
     const email = newsletterEmail.trim()
 
     if (!email) {
@@ -509,11 +552,73 @@ function App() {
     navigateToPath('/about')
   }
 
+  const scrollShowcaseCarousel = (direction) => {
+    const carousel = showcaseCarouselRef.current
+    if (!carousel) return
+
+    const scrollAmount = Math.max(carousel.clientWidth * 0.78, 280)
+    carousel.scrollBy({
+      left: direction === 'next' ? scrollAmount : -scrollAmount,
+      behavior: 'smooth',
+    })
+  }
+
   const handleExploreProductsFromAbout = () => {
     navigateToPath('/')
     window.requestAnimationFrame(() => {
       window.setTimeout(() => scrollToSection('products'), 80)
     })
+  }
+
+  const handleFooterAction = (item) => {
+    if (item.kind === 'route' && item.target === '/about') {
+      navigateToAboutPage()
+      return
+    }
+
+    if (item.kind === 'section') {
+      handleSectionNavigation(item.href)
+      return
+    }
+
+    if (item.kind === 'mode') {
+      handleModeAction(item.target)
+      return
+    }
+
+    if (item.kind === 'product') {
+      const product = productCatalog.find((entry) => entry.id === item.target)
+      if (product) {
+        openProductDetail(product)
+        return
+      }
+    }
+
+    if (item.kind === 'order-tracking') {
+      if (!isLoggedIn) {
+        setPendingFooterAction('order-tracking')
+        setActivePanel('profile')
+        setToastMessage('Please login first to continue to order tracking.')
+        return
+      }
+
+      setToastMessage('Order tracking support is ready. Contact our team to continue.')
+      scrollToSection('contact')
+      return
+    }
+
+    if (item.kind === 'support') {
+      setToastMessage(`${item.label} assistance is available via our contact team.`)
+      handleSectionNavigation('#contact')
+      return
+    }
+
+    if (item.kind === 'coming-soon') {
+      setToastMessage(`${item.label} will be available soon.`)
+      return
+    }
+
+    handleSectionNavigation(item.href)
   }
 
   return (
@@ -705,19 +810,52 @@ function App() {
             </div>
 
             <div className="showcase-responsive__products">
-              <div className="showcase-responsive__grid">
-                {featuredProducts.map((product) => (
-                  <ProductCard
-                    key={product.id}
-                    product={product}
-                    showcase
-                    isWishlisted={wishlist.includes(product.id)}
-                    isAdded={lastAddedId === product.id}
-                    onToggleWishlist={toggleWishlist}
-                    onOpenDetail={openProductDetail}
-                    onAddToCart={addToCart}
-                  />
-                ))}
+              <div className="showcase-responsive__carousel">
+                <button
+                  type="button"
+                  className={`showcase-responsive__nav showcase-responsive__nav--left ${
+                    showcaseCarouselState.canScrollLeft ? '' : 'is-disabled'
+                  }`}
+                  aria-label="Scroll products left"
+                  aria-controls="showcase-product-carousel"
+                  disabled={!showcaseCarouselState.canScrollLeft}
+                  onClick={() => scrollShowcaseCarousel('prev')}
+                >
+                  <Icon name="arrow-left" />
+                </button>
+
+                <div
+                  id="showcase-product-carousel"
+                  ref={showcaseCarouselRef}
+                  className="showcase-responsive__grid"
+                  aria-label="Ayush product carousel"
+                >
+                  {productCatalog.map((product) => (
+                    <ProductCard
+                      key={product.id}
+                      product={product}
+                      showcase
+                      isWishlisted={wishlist.includes(product.id)}
+                      isAdded={lastAddedId === product.id}
+                      onToggleWishlist={toggleWishlist}
+                      onOpenDetail={openProductDetail}
+                      onAddToCart={addToCart}
+                    />
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  className={`showcase-responsive__nav showcase-responsive__nav--right ${
+                    showcaseCarouselState.canScrollRight ? '' : 'is-disabled'
+                  }`}
+                  aria-label="Scroll products right"
+                  aria-controls="showcase-product-carousel"
+                  disabled={!showcaseCarouselState.canScrollRight}
+                  onClick={() => scrollShowcaseCarousel('next')}
+                >
+                  <Icon name="arrow-right" />
+                </button>
               </div>
 
               <div className="showcase-responsive__cta">
@@ -948,15 +1086,16 @@ function App() {
               </p>
               <div className="social-list">
                 {socialLinks.map((channel) => (
-                  <button
+                  <a
                     key={channel.label}
-                    type="button"
                     className="social-button"
                     aria-label={channel.label}
-                    onClick={() => setToastMessage(`${channel.label} link coming soon`)}
+                    href={channel.href}
+                    target="_blank"
+                    rel="noreferrer"
                   >
-                    <Icon name={channel.icon} />
-                  </button>
+                    <img src={channel.image} alt="" aria-hidden="true" />
+                  </a>
                 ))}
               </div>
             </div>
@@ -1064,8 +1203,8 @@ function App() {
               <span>We Accept</span>
               <div className="payment-list">
                 {paymentMethods.map((method) => (
-                  <span key={method} className="payment-pill">
-                    {method}
+                  <span key={method.key} className={`payment-pill ${method.className}`}>
+                    {method.label}
                   </span>
                 ))}
               </div>
